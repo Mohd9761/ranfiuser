@@ -26,4 +26,4 @@ The benchmark scripts (`run_benchmark_ransmap.py`, `build_ransmap_windows.py`, .
 
 ## Licence
 
-MIT for the code; the corpus is CC BY 4.0.
+MIT for the code. Copyright of the corpus belongs to the authors.
