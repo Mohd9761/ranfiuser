@@ -1,0 +1,7 @@
+numpy==2.0.2
+pandas==2.3.3
+pyarrow==21.0.0
+PyYAML==6.0.3
+scikit-learn==1.6.1
+scipy
+matplotlib==3.9.4

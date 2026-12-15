@@ -1,0 +1,114 @@
+# Behavioral parameters for the SAFE emulator (ransomware_emulator.py) and for
+# labelling generated windows. These describe the *statistical
+# file-operation signature* of ransomware phases, NOT any cryptographic or
+# spreading logic. Values are calibrated to figures reported for the families
+# in RanSMAP / ShieldFS / RansomRadar and are documented in the validation report.
+#
+# METHODOLOGICAL NOTE (v2, 2026-08-12): v1 contained only "loud" families whose
+# write entropy was uniformly ~7.85 and whose op-rate was 6-14x benign. That made
+# the task trivially separable (single-feature ROC-AUC = 1.00) and the resulting
+# accuracy scientifically meaningless. v2 adds documented EVASIVE families that
+# defeat entropy- and rate-based detection, so the evaluation measures something
+# real. Evasion classes modelled are those reported in the 2023-2026 literature:
+#   - intermittent / partial encryption (LockBit-style)
+#   - format-preserving / entropy-neutralised encryption (writes stay low-entropy)
+#   - low-and-slow throttled encryption (op-rate within benign envelope)
+#   - entropy-shared / base64-padded writes (mid-band entropy)
+
+# Default encryption-phase entropy (used when a family does not override it).
+high_entropy_write: [7.85, 0.08]   # [mean, std] bits/byte
+
+families:
+  # ---------------- LOUD / CLASSIC (easy cases) ----------------
+  cryptolike_A:                    # fast, loud: rename + extension change + delete original
+    op_rate_mult: 14.0             # ops/s relative to the host's benign peak rate
+    traversal: breadth_first
+    reads_before_write: 1.0
+    rename_prob: 0.95
+    ext_change_prob: 0.95
+    new_ext: encrypted
+    delete_original_prob: 0.85
+    files_touched_frac: 0.75
+    evasion: none
+    phase_order: [traversal, read_transform_write, mass_rename, mass_delete]
+
+  cryptolike_B:                    # in-place overwrite, no rename (stealthier signature)
+    op_rate_mult: 9.0
+    traversal: depth_first
+    reads_before_write: 1.0
+    rename_prob: 0.05
+    ext_change_prob: 0.05
+    new_ext: ""
+    delete_original_prob: 0.10
+    files_touched_frac: 0.60
+    evasion: none
+    phase_order: [traversal, read_transform_write]
+
+  # ---------------- EVASIVE (the scientifically interesting cases) ----------
+  intermittent_C:                  # partial/intermittent encryption (LockBit-style)
+    op_rate_mult: 6.0
+    traversal: breadth_first
+    reads_before_write: 0.5
+    rename_prob: 0.60
+    ext_change_prob: 0.60
+    new_ext: locked
+    delete_original_prob: 0.40
+    files_touched_frac: 0.50
+    partial_write_frac: 0.25       # writes only 25% of each file
+    evasion: intermittent
+    phase_order: [traversal, read_transform_write, mass_rename]
+
+  fpe_D:                           # format-preserving / entropy-neutralised encryption
+    op_rate_mult: 4.5              # moderate rate
+    traversal: depth_first
+    reads_before_write: 1.0
+    rename_prob: 0.10
+    ext_change_prob: 0.05
+    new_ext: ""
+    delete_original_prob: 0.05
+    files_touched_frac: 0.45
+    partial_write_frac: 0.80
+    # KEY EVASION: output looks like plausible file content, NOT random bytes.
+    entropy_override: [5.30, 0.75]   # sits inside the benign entropy band
+    evasion: format_preserving
+    phase_order: [traversal, read_transform_write]
+
+  lowslow_E:                       # throttled "low-and-slow" encryption over a long window
+    op_rate_mult: 1.6              # DELIBERATELY inside the benign op-rate envelope
+    traversal: breadth_first
+    reads_before_write: 1.0
+    rename_prob: 0.30
+    ext_change_prob: 0.25
+    new_ext: enc
+    delete_original_prob: 0.20
+    files_touched_frac: 0.35
+    partial_write_frac: 0.60
+    entropy_override: [7.60, 0.35]   # high entropy but low volume -> weak window signal
+    evasion: low_and_slow
+    phase_order: [traversal, read_transform_write]
+
+  entropyshare_F:                  # entropy-sharing / padded writes: mid-band entropy
+    op_rate_mult: 5.0
+    traversal: depth_first
+    reads_before_write: 0.8
+    rename_prob: 0.45
+    ext_change_prob: 0.40
+    new_ext: dat
+    delete_original_prob: 0.30
+    files_touched_frac: 0.40
+    partial_write_frac: 0.50
+    entropy_override: [6.45, 0.55]   # overlaps compressed-media benign writes
+    evasion: entropy_sharing
+    phase_order: [traversal, read_transform_write, mass_rename]
+
+# Injection scheduling. Multiple episodes per day; families spread across hosts
+# and roles so no family is confounded with a single host profile.
+injections:
+  - {host: host-03, start_s: 9000,  family: cryptolike_A}
+  - {host: host-07, start_s: 14000, family: intermittent_C}
+  - {host: host-01, start_s: 20000, family: cryptolike_B}
+  - {host: host-05, start_s: 11000, family: fpe_D}
+  - {host: host-08, start_s: 17000, family: lowslow_E}
+  - {host: host-04, start_s: 22000, family: entropyshare_F}
+  - {host: host-10, start_s: 12500, family: fpe_D}
+  - {host: host-06, start_s: 19000, family: lowslow_E}

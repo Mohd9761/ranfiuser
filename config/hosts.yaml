@@ -1,0 +1,133 @@
+# 10 simulated user machines. Each host = one guest VM in the isolated lab
+# (real track) or one statistical stream (emulator track). Parameters are the
+# per-role behavioral model consumed by benign_generator.py.
+#
+# lambda_base = mean file-operation events per active second (peak hours).
+# diurnal      = intensity multipliers per 2-hour bucket (00-02 .. 22-24),
+#                modelling a work-hours activity curve (non-homogeneous Poisson).
+# ext_mix      = categorical distribution over file extensions this role touches.
+# size_lognorm = [mu, sigma] of log-normal file sizes (bytes) in log-space.
+# entropy_mix  = Gaussian mixture components [weight, mean, std] for WRITE entropy.
+
+seed: 20260812          # master seed; per-host streams derive from (seed, host, day)
+duration_hours: 8       # one working day per generation
+session_start_hour: 8   # the session is 08:00-16:00 on the diurnal curve below. Without this
+                        # offset t=0 maps to 00:00, and the "working day" ran on night-time
+                        # intensity (fixed 2026-09-13).
+timezone_note: "diurnal buckets are local work hours"
+
+roles:
+  office:
+    lambda_base: 6.0
+    ext_mix: {docx: 0.30, xlsx: 0.20, pdf: 0.20, pptx: 0.10, txt: 0.10, png: 0.05, tmp: 0.05}
+    size_lognorm: [11.0, 1.2]          # ~ tens of KB median, heavy tail
+    entropy_mix: [[0.70, 4.2, 0.6], [0.25, 6.4, 0.5], [0.05, 7.7, 0.2]]
+    markov_bias: readwrite             # mostly open/read/write/close cycles
+  developer:
+    lambda_base: 12.0
+    ext_mix: {py: 0.22, js: 0.15, json: 0.12, md: 0.08, txt: 0.08, log: 0.10, h: 0.05, c: 0.05, tmp: 0.15}
+    size_lognorm: [9.5, 1.4]
+    entropy_mix: [[0.80, 4.6, 0.7], [0.15, 6.2, 0.6], [0.05, 7.6, 0.3]]
+    markov_bias: bursty                # frequent create/write/delete of temp/build files
+  designer:
+    lambda_base: 5.0
+    ext_mix: {psd: 0.25, png: 0.25, jpg: 0.20, ai: 0.10, pdf: 0.10, mp4: 0.05, tmp: 0.05}
+    size_lognorm: [15.0, 1.1]          # large binary assets
+    entropy_mix: [[0.20, 5.0, 0.8], [0.35, 6.8, 0.5], [0.45, 7.8, 0.15]]  # already-compressed media => high but stable
+    markov_bias: readwrite
+  analyst:
+    lambda_base: 8.0
+    ext_mix: {csv: 0.30, xlsx: 0.18, parquet: 0.12, json: 0.10, ipynb: 0.10, pdf: 0.08, png: 0.07, tmp: 0.05}
+    size_lognorm: [13.0, 1.5]
+    entropy_mix: [[0.55, 4.4, 0.7], [0.30, 6.5, 0.6], [0.15, 7.7, 0.25]]
+    markov_bias: readheavy
+  manager:
+    lambda_base: 3.0
+    ext_mix: {pdf: 0.30, docx: 0.25, xlsx: 0.15, pptx: 0.15, msg: 0.10, png: 0.05}
+    size_lognorm: [12.0, 1.0]
+    entropy_mix: [[0.75, 4.3, 0.6], [0.22, 6.3, 0.5], [0.03, 7.6, 0.2]]
+    markov_bias: readheavy
+
+# Assignment of the 10 hosts to roles and their working directory breadth.
+hosts:
+  - {id: host-01, user: u_omar,    role: office,    n_dirs: 12, files_per_dir: 40}
+  - {id: host-02, user: u_sara,    role: office,    n_dirs: 10, files_per_dir: 35}
+  - {id: host-03, user: u_khalid,  role: developer, n_dirs: 20, files_per_dir: 60}
+  - {id: host-04, user: u_noura,   role: developer, n_dirs: 18, files_per_dir: 55}
+  - {id: host-05, user: u_faisal,  role: designer,  n_dirs: 14, files_per_dir: 30}
+  - {id: host-06, user: u_hind,    role: designer,  n_dirs: 12, files_per_dir: 28}
+  - {id: host-07, user: u_yousef,  role: analyst,   n_dirs: 16, files_per_dir: 50}
+  - {id: host-08, user: u_lama,    role: analyst,   n_dirs: 15, files_per_dir: 48}
+  - {id: host-09, user: u_tariq,   role: manager,   n_dirs: 8,  files_per_dir: 25}
+  - {id: host-10, user: u_reem,    role: manager,   n_dirs: 8,  files_per_dir: 22}
+
+# Diurnal intensity (12 two-hour buckets, 00:00..24:00). Work-hours peak.
+diurnal: [0.02, 0.02, 0.05, 0.30, 0.90, 1.00, 0.60, 0.95, 0.85, 0.30, 0.10, 0.04]
+
+# ---------------------------------------------------------------------------
+# BENIGN CONFOUNDERS (added v2, 2026-08-12) — methodologically essential.
+# Real endpoints legitimately produce high-entropy, high-rate, bulk file
+# activity: backups, archive creation, media export, encrypted-container use,
+# source-tree builds. Without these the benign class is trivially separable and
+# reported accuracy is meaningless (and false-positive rate is fictitious).
+# Each confounder is a scheduled benign burst labelled 'benign'.
+confounders:
+  backup_archive:            # nightly/periodic archiver: bulk read + compressed write
+    op_rate_mult: 7.0        # comparable to a loud ransomware burst
+    entropy: [7.80, 0.12]    # compressed output => near-max entropy, like encryption
+    read_write_ratio: 1.0
+    rename_prob: 0.05
+    delete_original_prob: 0.02
+    files_touched_frac: 0.55
+    process: "backup-agent.exe"
+  bulk_media_export:         # designer exporting a batch of compressed media
+    op_rate_mult: 4.0
+    entropy: [7.70, 0.20]
+    read_write_ratio: 0.6
+    rename_prob: 0.35        # renames on export
+    delete_original_prob: 0.05
+    files_touched_frac: 0.30
+    process: "Photoshop.exe"
+  encrypted_container:       # legitimate crypto tool (VeraCrypt/7z -p) on a folder
+    op_rate_mult: 5.0
+    entropy: [7.88, 0.06]    # genuine encryption => indistinguishable by entropy alone
+    read_write_ratio: 1.0
+    rename_prob: 0.55
+    delete_original_prob: 0.35   # securely removes originals, like ransomware
+    files_touched_frac: 0.25
+    process: "7zG.exe"
+  source_build:              # developer build: many temp create/write/delete
+    op_rate_mult: 6.0
+    entropy: [5.20, 1.10]
+    read_write_ratio: 0.4
+    rename_prob: 0.25
+    delete_original_prob: 0.45
+    files_touched_frac: 0.35
+    process: "node.exe"
+
+# Scheduled benign bursts. Note they overlap the same hosts/time-of-day as
+# attacks so the model cannot separate classes by host or clock alone.
+confounder_schedule:
+  # Every host gets multiple benign bursts across the day, including on hosts and
+  # at times that overlap the attacks — so neither host identity, clock time, nor
+  # "a burst happened" can separate the classes.
+  - {host: host-01, start_s: 3600,  kind: backup_archive}
+  - {host: host-01, start_s: 19800, kind: source_build}
+  - {host: host-02, start_s: 21500, kind: backup_archive}
+  - {host: host-02, start_s: 9500,  kind: encrypted_container}
+  - {host: host-03, start_s: 13000, kind: source_build}
+  - {host: host-03, start_s: 8800,  kind: backup_archive}
+  - {host: host-04, start_s: 8000,  kind: source_build}
+  - {host: host-04, start_s: 21800, kind: bulk_media_export}
+  - {host: host-05, start_s: 16000, kind: bulk_media_export}
+  - {host: host-05, start_s: 10900, kind: encrypted_container}
+  - {host: host-06, start_s: 10800, kind: bulk_media_export}
+  - {host: host-06, start_s: 18800, kind: backup_archive}
+  - {host: host-07, start_s: 20000, kind: encrypted_container}
+  - {host: host-07, start_s: 13900, kind: backup_archive}
+  - {host: host-08, start_s: 23000, kind: source_build}
+  - {host: host-08, start_s: 16900, kind: encrypted_container}
+  - {host: host-09, start_s: 15000, kind: encrypted_container}
+  - {host: host-09, start_s: 6000,  kind: backup_archive}
+  - {host: host-10, start_s: 7000,  kind: backup_archive}
+  - {host: host-10, start_s: 12400, kind: bulk_media_export}
